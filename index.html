@@ -739,6 +739,7 @@ $("#welcome").addEventListener("click", () => {
   const w = $("#welcome");
   w.classList.add("gone");
   document.body.classList.remove("locked");
+  unlockPhoneAudio();
   if (!musicOn) startMusic();
   setTimeout(() => { burst(140, innerWidth * .25, innerHeight * .4); burst(140, innerWidth * .75, innerHeight * .4); }, 250);
   setTimeout(() => w.remove(), 800);
@@ -887,7 +888,37 @@ $("#giftBox").addEventListener("click", () => {
 const field = $("#balloonField");
 const balloonColors = ["#ff6b5b", "#f4b740", "#ff9ec7", "#7cc4ff", "#8fd3a8", "#b79cff"];
 let popped = 0, fxCtx, lastAnimal = -1;
-const fx = () => (fxCtx ||= new AudioContext());
+const fx = () => {
+  fxCtx ||= new (window.AudioContext || window.webkitAudioContext)();
+  if (fxCtx.state === "suspended") fxCtx.resume();
+  return fxCtx;
+};
+// Phones only allow sound/speech that starts inside a real tap.
+// Called from the welcome-screen tap: wakes up the sound effects + the voice for the whole visit.
+function unlockPhoneAudio() {
+  try { fx(); } catch {}
+  try {
+    if ("speechSynthesis" in window) {
+      const u = new SpeechSynthesisUtterance(" ");
+      u.volume = 0;
+      speechSynthesis.speak(u);
+    }
+  } catch {}
+}
+// happy little "ta-da" so every animal makes a sound, even on phones with no voice installed
+function tada() {
+  try {
+    const ctx = fx(), t = ctx.currentTime;
+    [523, 659, 784, 1047].forEach((f, i) => {
+      const o = ctx.createOscillator(), g = ctx.createGain(), st = t + i * 0.08;
+      o.type = "triangle"; o.frequency.value = f;
+      g.gain.setValueAtTime(0, st);
+      g.gain.linearRampToValueAtTime(0.22, st + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, st + 0.35);
+      o.connect(g).connect(ctx.destination); o.start(st); o.stop(st + 0.4);
+    });
+  } catch {}
+}
 
 function popSound() {
   try {
@@ -909,12 +940,28 @@ function chime() {
     o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.7);
   } catch {}
 }
+let englishVoice = null;
+function pickVoice() {
+  const vs = speechSynthesis.getVoices();
+  englishVoice = vs.find((v) => /^en(-|_)/i.test(v.lang) && /female|samantha|google us/i.test(v.name))
+    || vs.find((v) => /^en(-|_)/i.test(v.lang)) || null;
+}
+if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 function say(text) {
   if (!("speechSynthesis" in window)) return;
-  speechSynthesis.cancel();
-  const u = new SpeechSynthesisUtterance(text);
-  u.rate = 0.9; u.pitch = 1.4; u.lang = "en-US"; u.volume = 1;
-  speechSynthesis.speak(u);
+  const speak = () => {
+    const u = new SpeechSynthesisUtterance(text);
+    if (englishVoice) u.voice = englishVoice;
+    u.rate = 0.9; u.pitch = 1.4; u.lang = "en-US"; u.volume = 1;
+    speechSynthesis.resume(); // Android Chrome sometimes leaves it paused
+    speechSynthesis.speak(u);
+  };
+  if (speechSynthesis.speaking || speechSynthesis.pending) {
+    speechSynthesis.cancel();
+    setTimeout(speak, 80); // Chrome drops speech started right after cancel()
+  } else {
+    speak(); // start immediately, inside the tap
+  }
 }
 function fieldPoint(e) {
   const r = field.getBoundingClientRect();
@@ -934,7 +981,8 @@ function showAnimal(x, y) {
   el.querySelector(".word").textContent = a.word;
   field.appendChild(el);
   setTimeout(() => el.remove(), 2300);
-  setTimeout(() => say(a.say), 150);
+  tada();
+  say(a.say);
 }
 function sparkles(x, y) {
   const icons = ["✨", "⭐", "🌟", "💖", "🫧"];
